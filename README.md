@@ -36,7 +36,6 @@ https://github.com/MagicGlassChan/ipcalcduo.GeoLite.mmdb/releases/download/data-
 
 客户端读取清单后，根据 `package.url` 下载数据包，并使用 `package.sha256` 校验。还应检查 `schemaVersion`、文件清单及上游构建时间；校验成功后再替换本地数据，失败时继续使用已有离线数据。
 
-
 ### 来源与许可
 
 This product includes GeoLite Data created by MaxMind, available from <https://www.maxmind.com>.
@@ -86,9 +85,9 @@ Clients should download the package from `package.url` and verify it with `packa
 Arrange the files as follows so that GitHub can discover the workflow:
 
 ```text
-.github/
+.
 ├── scripts/build_geodata.py
-└── workflows/GeoLite.yml
+└── .github/workflows/GeoLite.yml
 ```
 
 Allow workflow writes to Contents, then manually run **Build and publish IPCalcDuo GeoLite data** in Actions. The first successful run creates the `data-latest` prerelease.
@@ -106,3 +105,4 @@ This product includes GeoLite Data created by MaxMind, available from <https://w
 The data is converted to compact IPv4-only tables with Chinese names preferred. Comply with all applicable upstream terms when using or redistributing the data.
 
 ---
+
