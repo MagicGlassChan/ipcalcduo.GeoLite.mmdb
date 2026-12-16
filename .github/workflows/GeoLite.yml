@@ -6,7 +6,7 @@ name: Build and publish IPCalcDuo GeoLite data
 
 on:
   schedule:
-    # 233333333 :)
+    # 23333333 :)
     - cron: '33 3 * * 2'
   workflow_dispatch:
 
@@ -97,7 +97,7 @@ jobs:
       - name: Generate, verify and package compact data
         id: build
         run: |
-          python .github/scripts/build_geodata.py \
+          python scripts/build_geodata.py \
             --input work/input \
             --work work/generated \
             --dist dist \
