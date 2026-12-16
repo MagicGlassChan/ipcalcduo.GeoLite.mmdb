@@ -1,86 +1,196 @@
-#
-# https://github.com/P3TERX/GeoLite.mmdb
-#
-# File: .github/workflows/GeoLite.yml
-# Description: Publish GeoLite.mmdb
-#
-# MIT License
-#
-# Copyright (c) 2021-2024 P3TERX <https://p3terx.com>
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
-#
-# The above copyright notice and this permission notice shall be included in all
-# copies or substantial portions of the Software.
-#
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-# SOFTWARE.
-#
+name: Build and publish IPCalcDuo GeoLite data
 
-name: Publish GeoLite.mmdb
+# Reference: https://github.com/P3TERX/GeoLite.mmdb/blob/main/.github/workflows/GeoLite.yml
+# Reference project: MIT License, Copyright (c) 2021-2024 P3TERX.
+# This workflow is independently implemented for IPCalcDuo compact data packages.
 
 on:
-  repository_dispatch:
-  workflow_dispatch:
   schedule:
-    - cron: 0 1 */3 * *
+    # 233333333 :)
+    - cron: '33 3 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ipcalcduo-geolite-data-latest
+  cancel-in-progress: false
+
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
-  run:
+  build-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
 
     steps:
-    - name: Download GeoLite.mmdb
-      run: |
-        wget -nv -O- "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-ASN&license_key=${{ secrets.LICENSE_KEY }}&suffix=tar.gz" | tar zxv
-        wget -nv -O- "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-City&license_key=${{ secrets.LICENSE_KEY }}&suffix=tar.gz" | tar zxv
-        wget -nv -O- "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=${{ secrets.LICENSE_KEY }}&suffix=tar.gz" | tar zxv
-        mkdir -p upload
-        cp -v GeoLite*/*.mmdb upload
-        echo "TAG_NAME=$(date +"%Y.%m.%d")" >> $GITHUB_ENV
+      - name: Check out workflow and processing scripts
+        uses: actions/checkout@v4
 
-    - name: Push to "download" branch
-      run: |
-        cd upload
-        git init
-        git config user.name "${{ github.actor }}"
-        git config user.email "${{ github.actor }}@users.noreply.github.com"
-        git checkout -b download
-        git add .
-        git commit -m "${{ env.TAG_NAME }}"
-        git remote add origin "https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
-        git push -f origin download
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-    - name: Upload to Releases
-      uses: softprops/action-gh-release@v2
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ env.TAG_NAME }}
-        body: ${{ env.TAG_NAME }}
-        files: upload/*.mmdb
+      - name: Install MMDB reader
+        run: |
+          python -m pip install --disable-pip-version-check "maxminddb>=2.6,<3"
 
-    - name: Remove old Releases
-      uses: dev-drprasad/delete-older-releases@master
-      with:
-        keep_latest: 2
-        delete_tags: true
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Read previous rolling manifest
+        run: |
+          set -euo pipefail
+          mkdir -p work/previous
+          if gh release view data-latest >/dev/null 2>&1; then
+            if ! gh release download data-latest --pattern manifest.json --dir work/previous --clobber; then
+              rm -f work/previous/manifest.json
+              echo "No readable previous manifest; the next step will rebuild the package."
+            fi
+          else
+            echo "The data-latest release does not exist yet; the next step will create it."
+          fi
 
-    - name: Delete workflow runs
-      uses: Mattraks/delete-workflow-runs@main
-      with:
-        retain_days: 0
-        keep_minimum_runs: 2
+      - name: Resolve and download the pinned P3TERX distribution
+        run: |
+          set -euo pipefail
+          mkdir -p work/input
+          gh api repos/P3TERX/GeoLite.mmdb/commits/download > work/upstream-commit.json
+          upstream_sha="$(python -c "import json; print(json.load(open('work/upstream-commit.json'))['sha'])")"
+          if [[ ! "$upstream_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid upstream commit SHA" >&2
+            exit 1
+          fi
+          echo "UPSTREAM_SHA=$upstream_sha" >> "$GITHUB_ENV"
+          for edition in GeoLite2-City GeoLite2-ASN; do
+            curl --fail --silent --show-error --location \
+              --retry 5 --retry-delay 10 --retry-all-errors \
+              --connect-timeout 20 --max-time 300 \
+              "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/${upstream_sha}/${edition}.mmdb" \
+              --output "work/input/${edition}.mmdb"
+          done
+
+          # Verify each downloaded file against its Git blob SHA recorded by the commit API.
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          with open('work/upstream-commit.json', encoding='utf-8') as f:
+              commit = json.load(f)
+          expected = {
+              item['filename'].rsplit('/', 1)[-1]: item['sha']
+              for item in commit.get('files', [])
+          }
+          for edition in ('GeoLite2-City', 'GeoLite2-ASN'):
+              name = edition + '.mmdb'
+              data = (Path('work/input') / name).read_bytes()
+              if len(data) < 1000:
+                  raise RuntimeError('Downloaded database is unexpectedly small: ' + name)
+              actual = hashlib.sha1(b'blob ' + str(len(data)).encode('ascii') + b'\0' + data).hexdigest()
+              if name not in expected or actual != expected[name]:
+                  raise RuntimeError('Git blob SHA mismatch: ' + name)
+              print('%s: %d bytes; Git blob SHA verified' % (name, len(data)))
+          PY
+
+      - name: Generate, verify and package compact data
+        id: build
+        run: |
+          python .github/scripts/build_geodata.py \
+            --input work/input \
+            --work work/generated \
+            --dist dist \
+            --previous work/previous/manifest.json \
+            --repository "${{ github.repository }}" \
+            --source-repository P3TERX/GeoLite.mmdb \
+            --source-commit "${UPSTREAM_SHA}"
+
+      - name: Publish versioned package, then update the rolling manifest
+        if: steps.build.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          PACKAGE_FILE: ${{ steps.build.outputs.package_file }}
+        run: |
+          set -euo pipefail
+          branch="${DEFAULT_BRANCH:-main}"
+          if ! gh release view data-latest >/dev/null 2>&1; then
+            gh release create data-latest \
+              --prerelease \
+              --title "IPCalcDuo GeoLite data ${VERSION}" \
+              --notes "Rolling data release for IPCalcDuo. See manifest.json for versions and hashes." \
+              --target "$branch"
+          fi
+
+          # Clients first see the immutable versioned package. The stable manifest is replaced last.
+          gh release upload data-latest \
+            "dist/${PACKAGE_FILE}" \
+            "dist/${PACKAGE_FILE}.sha256" \
+            --clobber
+          gh release edit data-latest \
+            --prerelease \
+            --title "IPCalcDuo GeoLite data ${VERSION}" \
+            --notes-file dist/RELEASE.md
+          gh release upload data-latest dist/manifest.json --clobber
+
+      - name: Keep the current and two newest historical packages
+        if: steps.build.outputs.package_file != ''
+        env:
+          CURRENT_PACKAGE: ${{ steps.build.outputs.package_file }}
+        run: |
+          set -euo pipefail
+          if ! gh release view data-latest >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/data-latest" > work/release-before.json
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          with open('work/release-before.json', encoding='utf-8') as f:
+              assets = json.load(f).get('assets', [])
+
+          current = os.environ['CURRENT_PACKAGE']
+          created = {
+              asset['name']: asset.get('created_at') or ''
+              for asset in assets
+              if asset['name'].startswith('data-') and asset['name'].endswith('.zip')
+          }
+          newest_first = sorted(created, key=created.get, reverse=True)
+
+          # The manifest's current package is always kept, followed by two newest alternatives.
+          keep_order = []
+          for name in [current] + newest_first:
+              if name not in keep_order:
+                  keep_order.append(name)
+              if len(keep_order) == 3:
+                  break
+          keep = set(keep_order)
+
+          deleted = []
+          for asset in assets:
+              name = asset['name']
+              if not (name.startswith('data-') and (name.endswith('.zip') or name.endswith('.zip.sha256'))):
+                  continue
+              package_name = name[:-7] if name.endswith('.sha256') else name
+              if package_name not in keep:
+                  subprocess.run(
+                      ['gh', 'release', 'delete-asset', 'data-latest', name, '--yes'],
+                      check=True,
+                  )
+                  deleted.append(name)
+
+          print('Packages retained: ' + ', '.join(keep_order))
+          print('Assets deleted: ' + (', '.join(deleted) if deleted else 'none'))
+          PY
+
+      - name: Write run summary
+        run: |
+          {
+            echo "## IPCalcDuo GeoLite data"
+            echo "- Changed: ${{ steps.build.outputs.changed }}"
+            echo "- Version: ${{ steps.build.outputs.version }}"
+            echo "- Package: ${{ steps.build.outputs.package_file }}"
+            echo "- Manifest: https://github.com/${{ github.repository }}/releases/download/data-latest/manifest.json"
+          } >> "$GITHUB_STEP_SUMMARY"
