@@ -106,5 +106,3 @@ This product includes GeoLite Data created by MaxMind, available from <https://w
 The data is converted to compact IPv4-only tables with Chinese names preferred. Comply with all applicable upstream terms when using or redistributing the data.
 
 ---
-
-作者 / Author: [MagicGlassChan](https://github.com/MagicGlassChan)
