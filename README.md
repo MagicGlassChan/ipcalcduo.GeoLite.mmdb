@@ -13,7 +13,7 @@
 ### 更新规则
 
 - 数据来源：[P3TERX/GeoLite.mmdb](https://github.com/P3TERX/GeoLite.mmdb) 的 `download` 分支。
-- 更新周期：每周二 **03:33 UTC**（北京时间 **11:33**）。
+- 更新周期：每周二 **02:33 UTC**（北京时间 **10:33**）。
 - 每次下载固定到具体的上游提交，并校验 Git blob SHA-1。
 - 上游 MMDB 没有变化时跳过发布。
 - 滚动 Release 保留当前版本及最近两个历史版本，共 **3 个版本**。
@@ -57,7 +57,7 @@ This is an unofficial conversion project and is not affiliated with MaxMind or P
 ### Update policy
 
 - Upstream: the `download` branch of [P3TERX/GeoLite.mmdb](https://github.com/P3TERX/GeoLite.mmdb).
-- Schedule: every Tuesday at **03:33 UTC** (**11:33 UTC+8**).
+- Schedule: every Tuesday at **02:33 UTC** (**10:33 UTC+8**).
 - Each run pins downloads to a specific upstream commit and verifies their Git blob SHA-1 values.
 - Publication is skipped when the upstream MMDB content is unchanged.
 - The rolling Release retains the current version plus two recent historical versions: **3 versions in total**.
